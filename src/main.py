@@ -2,8 +2,14 @@ import tkinter
 import functools
 import tomllib
 import datetime
+import re
+import difflib
+import tkinter.messagebox as msg
 
 import pynput
+
+
+split_compile = re.compile(r" |\_|\n")
 
 
 def start_keyboard_listener(abbreviations: dict[str, str]):
@@ -17,7 +23,7 @@ def start_keyboard_listener(abbreviations: dict[str, str]):
     ) as listener: 
         listener.join()
 
-def copy_text_to_clipboard(keyboard: pynput.keyboard.Controller):
+def copy_markedtext_to_clipboard(keyboard: pynput.keyboard.Controller):
     """
     Copies selected text to clipboard.
     """
@@ -49,30 +55,47 @@ def get_text_from_clipboard() -> str:
     tk.destroy()
     return text
 
-def right(keyboard: pynput.keyboard.Controller):
-    keyboard.press(pynput.keyboard.Key.right)
-    keyboard.release(pynput.keyboard.Key.right)
+def right(keyboard: pynput.keyboard.Controller, num_chars: int = 1):
+    for _ in range(num_chars): 
+        keyboard.press(pynput.keyboard.Key.right)
+        keyboard.release(pynput.keyboard.Key.right)
+
+def left(keyboard: pynput.keyboard.Controller, num_chars: int = 1):
+    for _ in range(num_chars): 
+        keyboard.press(pynput.keyboard.Key.left)
+        keyboard.release(pynput.keyboard.Key.left)
 
 def get_last_word(keyboard: pynput.keyboard.Controller, abbreviations: dict[str, str]) -> str:
     key_lengths = [len(key) for key in abbreviations.keys()]
     max_length = max(key_lengths)
 
-    # mark text
     mark_text(keyboard, num_chars=max_length)
-    # copy text to clipboard
-    copy_text_to_clipboard(keyboard)
-    # get text from clipboard
+    copy_markedtext_to_clipboard(keyboard)
     text = get_text_from_clipboard()
-    right(keyboard)
-    return text.strip().split()[-1] if text.strip() else ""
+    left(keyboard)
+    right(keyboard, num_chars=len(text))
+    return split_compile.split(text.strip())[-1] if text.strip() else ""
 
 def replace_last_word_by_abbreviation(keyboard: pynput.keyboard.Controller, last_word: str, abbreviations: dict[str, str]):
-    mark_text(keyboard, num_chars=len(last_word))
     if (long_word := abbreviations.get(last_word.lower())) is not None:
+        backspace(keyboard, num_chars=len(last_word))
         keyboard.type(f"{long_word}")
     else: 
-        right(keyboard)
         print(f"No abbreviation found for '{last_word}'")
+        if (closest_match := find_closest_match(last_word.lower(), list(abbreviations.keys()))) is not None:
+            print(f"Did you mean '{closest_match}'?")
+            msg.showinfo(
+                title="Abkürzung nicht gefunden", 
+                message=f"Keine Abkürzung für '{last_word}' gefunden.\nMeinten Sie vielleicht '{closest_match}'?"
+            )
+
+def find_closest_match(word: str, abbreviations: dict[str, str]) -> str | None:
+    """
+    Finds the closest matching abbreviation key to the given word.
+    Returns None if no close match is found.
+    """
+    matches = difflib.get_close_matches(word, abbreviations, n=1, cutoff=0.8)
+    return matches[0] if matches else None
 
 def check_text(abbreviations: dict[str, str], key: pynput.keyboard.Key):
     """
@@ -82,17 +105,36 @@ def check_text(abbreviations: dict[str, str], key: pynput.keyboard.Key):
     if key == pynput.keyboard.Key.f4: 
         keyboard = pynput.keyboard.Controller()      
         last_word = get_last_word(keyboard, abbreviations)
-        if last_word in ["heute", "gestern", "morgen"]: 
-            date = datetime.date.today()
-            if last_word == "gestern":
-                date -= datetime.timedelta(days=1)
-            elif last_word == "morgen":
-                date += datetime.timedelta(days=1)
-            formatted_date = date.strftime("%y%m%d")
-            mark_text(keyboard, num_chars=len(last_word))
-            keyboard.type(formatted_date)
-        else:
-            replace_last_word_by_abbreviation(keyboard, last_word, abbreviations)
+        abbreviations_plus_dates = abbreviations.copy() | dates()
+        replace_last_word_by_abbreviation(keyboard, last_word, abbreviations_plus_dates)
+
+def dates() -> dict[str, str]:
+    today = datetime.date.today()
+    yesterday = today - datetime.timedelta(days=1)
+    tomorrow = today + datetime.timedelta(days=1)
+    return {
+        "heute": today.strftime("%y%m%d"),
+        "gestern": yesterday.strftime("%y%m%d"),
+        "morgen": tomorrow.strftime("%y%m%d"),
+        "datumheute": today.strftime("%d.%m.%Y"),
+        "datumgestern": yesterday.strftime("%d.%m.%Y"),
+        "datummorgen": tomorrow.strftime("%d.%m.%Y"),
+        "heutedatum": today.strftime("%d.%m.%Y"),
+        "gesterndatum": yesterday.strftime("%d.%m.%Y"),
+        "morgendatum": tomorrow.strftime("%d.%m.%Y"),
+    }
+
+def delete_marked_text(keyboard: pynput.keyboard.Controller):
+    """
+    Deletes the currently marked text.
+    """
+    keyboard.press(pynput.keyboard.Key.delete)
+    keyboard.release(pynput.keyboard.Key.delete)
+
+def backspace(keyboard: pynput.keyboard.Controller, num_chars: int = 1):
+    for _ in range(num_chars): 
+        keyboard.press(pynput.keyboard.Key.backspace)
+        keyboard.release(pynput.keyboard.Key.backspace)
 
 def main(abbreviations_path: str):
     with open(abbreviations_path, "rb") as f:
